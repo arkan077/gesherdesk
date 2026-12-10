@@ -5,7 +5,7 @@ namespace GesherDesk;
 
 sealed class MainForm : Form
 {
-    static readonly Color Accent = Color.FromArgb(0, 122, 110);     // teal
+    static readonly Color Accent = Color.FromArgb(0, 108, 245);     // Big Computers logo blue
     static readonly Color Ink = Color.FromArgb(30, 36, 44);
     static readonly Color Muted = Color.FromArgb(105, 115, 125);
 
