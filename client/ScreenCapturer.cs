@@ -24,9 +24,9 @@ sealed class ScreenCapturer : IDisposable
         using var bmp = new Bitmap(bounds.Width, bounds.Height, PixelFormat.Format24bppRgb);
         using (var g = Graphics.FromImage(bmp))
         {
-            // CaptureBlt includes layered (transparent / always-on-top) windows in the copy.
-            g.CopyFromScreen(bounds.Left, bounds.Top, 0, 0, bounds.Size,
-                CopyPixelOperation.SourceCopy | CopyPixelOperation.CaptureBlt);
+            // Note: CopyFromScreen accepts only single CopyPixelOperation values; combining
+            // flags (e.g. SourceCopy | CaptureBlt) throws on every call.
+            g.CopyFromScreen(bounds.Left, bounds.Top, 0, 0, bounds.Size, CopyPixelOperation.SourceCopy);
             DrawCursor(g, bounds);
         }
 

@@ -54,13 +54,17 @@ sealed class ViewerForm : Form
     int _frames;
     DateTime _lastFrame = DateTime.MinValue;
     string _size = "";
+    string? _remoteStatus;
+    DateTime _remoteStatusAt = DateTime.MinValue;
     readonly System.Windows.Forms.Timer _statsTimer = new() { Interval = 1000 };
 
     void UpdateStats()
     {
         int fps = _frames;
         _frames = 0;
-        if (_lastFrame == DateTime.MinValue) _status.Text = "ממתין לתמונה...";
+        bool stale = _lastFrame == DateTime.MinValue || (DateTime.UtcNow - _lastFrame).TotalSeconds > 4;
+        if (stale && _remoteStatus != null && (DateTime.UtcNow - _remoteStatusAt).TotalSeconds < 10) _status.Text = _remoteStatus;
+        else if (_lastFrame == DateTime.MinValue) _status.Text = "ממתין לתמונה...";
         else if ((DateTime.UtcNow - _lastFrame).TotalSeconds > 4) _status.Text = "המסך לא מתעדכן: החיבור איטי או שהצד השני במסך מוגן (UAC/נעילה)";
         else _status.Text = $"מחובר · {_size} · {fps} תמונות/שנייה";
     }
@@ -86,6 +90,12 @@ sealed class ViewerForm : Form
 
     void OnText(JsonElement m)
     {
+        if (m.Str("t") == "status")
+        {
+            var text = m.Str("msg");
+            OnUi(() => { _remoteStatus = text; _remoteStatusAt = DateTime.UtcNow; UpdateStats(); });
+            return;
+        }
         if (m.Str("type") == "ended") OnUi(() => RemoteEnded("הצד השני סיים את הסשן"));
     }
 

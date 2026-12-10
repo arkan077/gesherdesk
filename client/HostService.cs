@@ -117,7 +117,9 @@ sealed class HostService : IDisposable
             await _relay.SendJsonAsync(new { type = "reject", reason = "locked" });
             return;
         }
-        if (!CryptographicOperations.FixedTimeEquals(Encoding.UTF8.GetBytes(password), Encoding.UTF8.GetBytes(Password)))
+        bool sessionPassword = CryptographicOperations.FixedTimeEquals(Encoding.UTF8.GetBytes(password), Encoding.UTF8.GetBytes(Password));
+        bool unattended = !sessionPassword && _settings.CheckUnattendedPassword(password);
+        if (!sessionPassword && !unattended)
         {
             if (++_failedAttempts >= MaxFailedAttempts)
             {
@@ -128,16 +130,23 @@ sealed class HostService : IDisposable
             await _relay.SendJsonAsync(new { type = "reject", reason = "bad_password" });
             return;
         }
+        _failedAttempts = 0;
 
-        // Correct password: the person at this computer still has to agree.
-        using var consent = new ConsentForm(name);
-        var answer = consent.ShowDialog();
-        if (answer != DialogResult.Yes || _relay == null || !_relay.IsOpen)
+        if (!unattended)
         {
-            if (_relay != null) await _relay.SendJsonAsync(new { type = "reject", reason = "declined" });
-            return;
+            // Session password: the person at this computer still has to agree.
+            using var consent = new ConsentForm(name);
+            var answer = consent.ShowDialog();
+            if (answer != DialogResult.Yes || _relay == null || !_relay.IsOpen)
+            {
+                if (_relay != null) await _relay.SendJsonAsync(new { type = "reject", reason = "declined" });
+                return;
+            }
         }
+        // Unattended access was turned on by this computer's owner; the session bar below
+        // still shows that someone is connected, with a button to cut them off.
 
+        if (_relay == null) return;
         await _relay.SendJsonAsync(new { type = "accept" });
         StartSession(name);
     }
@@ -171,6 +180,7 @@ sealed class HostService : IDisposable
         Volatile.Write(ref _framesInFlight, 0);
         byte[]? lastHash = null;
         var sinceSend = Stopwatch.StartNew();
+        long lastErrorReport = 0;
 
         while (!ct.IsCancellationRequested && relay.IsOpen)
         {
@@ -187,7 +197,13 @@ sealed class HostService : IDisposable
                 try { jpeg = capturer.CaptureJpeg(); }
                 catch (Exception ex) when (ex is not OutOfMemoryException and not OperationCanceledException)
                 {
-                    // Happens on the secure desktop (UAC prompt, lock screen): try again shortly.
+                    // Happens on the secure desktop (UAC prompt, lock screen): try again shortly,
+                    // and tell the controller why the picture is not updating.
+                    if (lastErrorReport == 0 || Environment.TickCount64 - lastErrorReport > 5000)
+                    {
+                        lastErrorReport = Environment.TickCount64;
+                        await relay.SendJsonAsync(new { t = "status", msg = "לכידת המסך נכשלה: " + ex.Message });
+                    }
                     await Task.Delay(500, ct);
                     continue;
                 }

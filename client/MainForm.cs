@@ -15,6 +15,7 @@ sealed class MainForm : Form
     readonly Label _myId = new();
     readonly Label _myPassword = new();
     readonly Label _hostStatus = new();
+    readonly LinkLabel _unattendedLink = new();
     readonly TextBox _remoteId = new();
     readonly TextBox _remotePassword = new();
     readonly Button _connect = new();
@@ -104,10 +105,20 @@ sealed class MainForm : Form
         refresh.Click += (_, _) => _host.RegeneratePassword();
 
         _hostStatus.ForeColor = Muted;
-        _hostStatus.Location = new Point(18, 240);
-        _hostStatus.Size = new Size(320, 50);
+        _hostStatus.Location = new Point(18, 232);
+        _hostStatus.Size = new Size(320, 40);
 
-        card.Controls.AddRange(new Control[] { _myId, _myPassword, refresh, _hostStatus });
+        _unattendedLink.AutoSize = true;
+        _unattendedLink.Location = new Point(18, 274);
+        _unattendedLink.LinkClicked += (_, _) =>
+        {
+            using var dlg = new UnattendedForm(_settings);
+            dlg.ShowDialog(this);
+            UpdateUnattendedLink();
+        };
+        UpdateUnattendedLink();
+
+        card.Controls.AddRange(new Control[] { _myId, _myPassword, refresh, _hostStatus, _unattendedLink });
         Controls.Add(card);
     }
 
@@ -235,6 +246,13 @@ sealed class MainForm : Form
             _relayToggle.Text = "הפעל שרת במחשב הזה";
             _relayInfo.Text = "ברירת המחדל היא השרת הציבורי, שעובד דרך האינטרנט. אפשר גם להפעיל שרת כאן לרשת המקומית בלבד.";
         }
+    }
+
+    void UpdateUnattendedLink()
+    {
+        _unattendedLink.Text = _settings.UnattendedEnabled
+            ? "גישה ללא אישור: פעילה (שינוי)"
+            : "גישה ללא אישור (למחשב שלך)...";
     }
 
     void RefreshHost()
