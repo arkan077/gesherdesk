@@ -15,7 +15,7 @@ sealed class ViewerForm : Form
     public ViewerForm(RelayConnection relay, string remoteId)
     {
         _relay = relay;
-        Text = $"GesherDesk: {remoteId}";
+        Text = $"{AppInfo.Brand}: {remoteId}";
         Icon = AppInfo.Icon;
         Size = new Size(1280, 800);
         StartPosition = FormStartPosition.CenterScreen;
@@ -103,7 +103,7 @@ sealed class ViewerForm : Form
     {
         if (_ended) return;
         _ended = true;
-        MessageBox.Show(this, reason, "GesherDesk", MessageBoxButtons.OK, MessageBoxIcon.Information);
+        MessageBox.Show(this, reason, AppInfo.Brand, MessageBoxButtons.OK, MessageBoxIcon.Information);
         Close();
     }
 

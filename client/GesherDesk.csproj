@@ -13,5 +13,6 @@
   </PropertyGroup>
   <ItemGroup>
     <EmbeddedResource Include="app.ico" LogicalName="GesherDesk.app.ico" />
+    <EmbeddedResource Include="logo.png" LogicalName="GesherDesk.logo.png" />
   </ItemGroup>
 </Project>

@@ -10,6 +10,20 @@ static class AppInfo
     public static string Version { get; } =
         (Assembly.GetExecutingAssembly().GetName().Version is { } v ? $"{v.Major}.{v.Minor}.{v.Build}" : "dev");
 
+    /// <summary>Brand shown in window titles and the header.</summary>
+    public const string Brand = "עזרה ושליטה של ביג מחשבים";
+
+    public static Image? Logo
+    {
+        get
+        {
+            using var s = Assembly.GetExecutingAssembly().GetManifestResourceStream("GesherDesk.logo.png");
+            if (s == null) return null;
+            using var img = Image.FromStream(s);
+            return new Bitmap(img);
+        }
+    }
+
     static Icon? _icon;
 
     public static Icon? Icon

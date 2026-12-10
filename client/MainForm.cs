@@ -22,7 +22,7 @@ sealed class MainForm : Form
 
     public MainForm()
     {
-        Text = $"GesherDesk {AppInfo.Version}";
+        Text = $"{AppInfo.Brand} · גרסה {AppInfo.Version}";
         Icon = AppInfo.Icon;
         Font = new Font("Segoe UI", 10f);
         AutoScaleMode = AutoScaleMode.Dpi;
@@ -56,20 +56,27 @@ sealed class MainForm : Form
     void BuildHeader()
     {
         var header = new Panel { Dock = DockStyle.Top, Height = 64, BackColor = Ink };
-        header.Controls.Add(new Label
+        header.Controls.Add(new PictureBox
         {
-            Text = "GesherDesk",
-            ForeColor = Color.White,
-            Font = new Font("Segoe UI Semibold", 18f),
-            AutoSize = true,
-            Location = new Point(24, 12),
+            Image = AppInfo.Logo,
+            SizeMode = PictureBoxSizeMode.Zoom,
+            Size = new Size(44, 44),
+            Location = new Point(20, 10),
         });
         header.Controls.Add(new Label
         {
-            Text = "גשר בין מחשבים: עזרה ושליטה מרחוק, רק באישור",
-            ForeColor = Color.FromArgb(170, 220, 212),
+            Text = AppInfo.Brand,
+            ForeColor = Color.White,
+            Font = new Font("Segoe UI Semibold", 17f),
             AutoSize = true,
-            Location = new Point(230, 24),
+            Location = new Point(74, 14),
+        });
+        header.Controls.Add(new Label
+        {
+            Text = $"גרסה {AppInfo.Version}",
+            ForeColor = Color.FromArgb(160, 175, 190),
+            AutoSize = true,
+            Location = new Point(660, 24),
         });
         Controls.Add(header);
     }
@@ -170,7 +177,7 @@ sealed class MainForm : Form
         var ask = MessageBox.Show(this,
             "חיבור ה-RDP ייסגר, והמחשב יישאר מחובר ופתוח כדי ש-GesherDesk יוכל להציג אותו ולשלוט בו.\n" +
             "Windows יבקש הרשאת מנהל. להמשיך?",
-            "GesherDesk", MessageBoxButtons.OKCancel, MessageBoxIcon.Information);
+            AppInfo.Brand, MessageBoxButtons.OKCancel, MessageBoxIcon.Information);
         if (ask == DialogResult.OK) AppInfo.MoveSessionToConsole();
     }
 
