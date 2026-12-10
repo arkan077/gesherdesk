@@ -16,6 +16,7 @@ sealed class ViewerForm : Form
     {
         _relay = relay;
         Text = $"GesherDesk: {remoteId}";
+        Icon = AppInfo.Icon;
         Size = new Size(1280, 800);
         StartPosition = FormStartPosition.CenterScreen;
         AutoScaleMode = AutoScaleMode.Dpi;

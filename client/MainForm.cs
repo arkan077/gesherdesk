@@ -22,7 +22,8 @@ sealed class MainForm : Form
 
     public MainForm()
     {
-        Text = "GesherDesk";
+        Text = $"GesherDesk {AppInfo.Version}";
+        Icon = AppInfo.Icon;
         Font = new Font("Segoe UI", 10f);
         AutoScaleMode = AutoScaleMode.Dpi;
         RightToLeft = RightToLeft.Yes;
@@ -44,7 +45,12 @@ sealed class MainForm : Form
             RefreshHost();
             await _host.StartAsync();
         };
-        FormClosing += (_, _) => _host.Dispose();
+        Microsoft.Win32.SystemEvents.SessionSwitch += OnSessionSwitch;
+        FormClosing += (_, _) =>
+        {
+            Microsoft.Win32.SystemEvents.SessionSwitch -= OnSessionSwitch;
+            _host.Dispose();
+        };
     }
 
     void BuildHeader()
@@ -106,7 +112,7 @@ sealed class MainForm : Form
         // Running inside a Remote Desktop (RDP) session: once RDP disconnects, Windows has no
         // screen for this session, so nothing can be captured or clicked. Offer to hand the
         // session back to the computer's own screen instead of just disconnecting.
-        if (SystemInformation.TerminalServerSession)
+        if (SystemInformation.TerminalServerSession && !AppInfo.IsElevated)
         {
             _hostStatus.Size = new Size(320, 24);
             var toConsole = new Button
@@ -165,24 +171,18 @@ sealed class MainForm : Form
             "חיבור ה-RDP ייסגר, והמחשב יישאר מחובר ופתוח כדי ש-GesherDesk יוכל להציג אותו ולשלוט בו.\n" +
             "Windows יבקש הרשאת מנהל. להמשיך?",
             "GesherDesk", MessageBoxButtons.OKCancel, MessageBoxIcon.Information);
-        if (ask != DialogResult.OK) return;
-        try
-        {
-            int session = System.Diagnostics.Process.GetCurrentProcess().SessionId;
-            var tscon = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.System), "tscon.exe");
-            System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo
-            {
-                FileName = tscon,
-                Arguments = $"{session} /dest:console",
-                UseShellExecute = true,
-                Verb = "runas",
-                WindowStyle = System.Diagnostics.ProcessWindowStyle.Hidden,
-            });
-        }
-        catch (System.ComponentModel.Win32Exception)
-        {
-            // The person declined the administrator prompt.
-        }
+        if (ask == DialogResult.OK) AppInfo.MoveSessionToConsole();
+    }
+
+    /// <summary>
+    /// When the RDP window is closed, Windows leaves this session without a screen. If we run
+    /// as administrator, move the session to the computer's own screen right away so it can
+    /// still be seen and controlled. Without administrator rights the orange button does it.
+    /// </summary>
+    void OnSessionSwitch(object? sender, Microsoft.Win32.SessionSwitchEventArgs e)
+    {
+        if (e.Reason == Microsoft.Win32.SessionSwitchReason.RemoteDisconnect && AppInfo.IsElevated)
+            AppInfo.MoveSessionToConsole();
     }
 
     void RefreshHost()

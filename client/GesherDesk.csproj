@@ -9,5 +9,9 @@
     <AssemblyName>GesherDesk</AssemblyName>
     <RootNamespace>GesherDesk</RootNamespace>
     <Version>0.1.0</Version>
+    <ApplicationIcon>app.ico</ApplicationIcon>
   </PropertyGroup>
+  <ItemGroup>
+    <EmbeddedResource Include="app.ico" LogicalName="GesherDesk.app.ico" />
+  </ItemGroup>
 </Project>

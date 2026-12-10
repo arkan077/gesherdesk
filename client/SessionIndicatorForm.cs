@@ -16,6 +16,7 @@ sealed class SessionIndicatorForm : Form
         TopMost = true;
         ShowInTaskbar = true;
         Text = "GesherDesk: שליטה מרחוק פעילה";
+        Icon = AppInfo.Icon;
         BackColor = Color.FromArgb(200, 30, 45);
         RightToLeft = RightToLeft.Yes;
         RightToLeftLayout = true;
