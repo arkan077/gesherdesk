@@ -78,6 +78,7 @@ sealed class HostService : IDisposable
         var type = m.Str("type");
         if (type == null)
         {
+            if (m.Str("t") == "ack") { OnFrameAck(); return; }
             // Input from the controller: only honoured while a consented session is active.
             if (_sessionActive) InputInjector.Handle(m);
             return;
@@ -155,30 +156,62 @@ sealed class HostService : IDisposable
         _ = Task.Run(() => CaptureLoop(relay, token));
     }
 
-    static async Task CaptureLoop(RelayConnection relay, CancellationToken ct)
+    // Flow control: at most this many frames on their way to the controller. The controller
+    // acknowledges each frame it shows, so a slow connection lowers the frame rate instead of
+    // building up a queue that makes the remote screen lag seconds behind.
+    const int MaxFramesInFlight = 2;
+    int _framesInFlight;
+
+    async Task CaptureLoop(RelayConnection relay, CancellationToken ct)
     {
-        const int frameMs = 100; // ~10 frames per second
+        const int frameMs = 66;                 // up to ~15 frames per second
+        const int ackTimeoutMs = 3000;          // a frame dropped on the way must not stall us
+        const int refreshMs = 2000;             // resend an unchanged screen this often
         using var capturer = new ScreenCapturer();
+        Volatile.Write(ref _framesInFlight, 0);
+        byte[]? lastHash = null;
+        var sinceSend = Stopwatch.StartNew();
+
         while (!ct.IsCancellationRequested && relay.IsOpen)
         {
-            var sw = Stopwatch.StartNew();
             try
             {
-                var jpeg = capturer.CaptureJpeg();
-                await relay.SendAsync(jpeg, WebSocketMessageType.Binary);
+                if (Volatile.Read(ref _framesInFlight) >= MaxFramesInFlight)
+                {
+                    if (sinceSend.ElapsedMilliseconds < ackTimeoutMs) { await Task.Delay(10, ct); continue; }
+                    Volatile.Write(ref _framesInFlight, 0);
+                }
+
+                var sw = Stopwatch.StartNew();
+                byte[] jpeg;
+                try { jpeg = capturer.CaptureJpeg(); }
+                catch (Exception ex) when (ex is not OutOfMemoryException and not OperationCanceledException)
+                {
+                    // Happens on the secure desktop (UAC prompt, lock screen): try again shortly.
+                    await Task.Delay(500, ct);
+                    continue;
+                }
+
+                var hash = SHA1.HashData(jpeg);
+                bool unchanged = lastHash != null && hash.AsSpan().SequenceEqual(lastHash);
+                if (!unchanged || sinceSend.ElapsedMilliseconds >= refreshMs)
+                {
+                    Interlocked.Increment(ref _framesInFlight);
+                    await relay.SendAsync(jpeg, WebSocketMessageType.Binary);
+                    lastHash = hash;
+                    sinceSend.Restart();
+                }
+
+                var wait = frameMs - (int)sw.ElapsedMilliseconds;
+                if (wait > 0) await Task.Delay(wait, ct);
             }
-            catch (Exception ex) when (ex is not OutOfMemoryException)
-            {
-                // Happens on the secure desktop (UAC prompt, lock screen): try again shortly.
-                try { await Task.Delay(500, ct); } catch (OperationCanceledException) { break; }
-                continue;
-            }
-            var wait = frameMs - (int)sw.ElapsedMilliseconds;
-            if (wait > 0)
-            {
-                try { await Task.Delay(wait, ct); } catch (OperationCanceledException) { break; }
-            }
+            catch (OperationCanceledException) { break; }
         }
+    }
+
+    void OnFrameAck()
+    {
+        if (Interlocked.Decrement(ref _framesInFlight) < 0) Volatile.Write(ref _framesInFlight, 0);
     }
 
     /// <summary>Ends the current session (UI thread). A new password is issued afterwards.</summary>

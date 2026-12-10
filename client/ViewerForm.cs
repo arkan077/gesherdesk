@@ -38,6 +38,8 @@ sealed class ViewerForm : Form
         _relay.Closed += _ => OnUi(() => RemoteEnded("החיבור לשרת נותק"));
 
         Shown += (_, _) => _screen.Focus();
+        _statsTimer.Tick += (_, _) => UpdateStats();
+        _statsTimer.Start();
         _ = Task.Run(SendLoop);
     }
 
@@ -50,6 +52,18 @@ sealed class ViewerForm : Form
     }
 
     int _frames;
+    DateTime _lastFrame = DateTime.MinValue;
+    string _size = "";
+    readonly System.Windows.Forms.Timer _statsTimer = new() { Interval = 1000 };
+
+    void UpdateStats()
+    {
+        int fps = _frames;
+        _frames = 0;
+        if (_lastFrame == DateTime.MinValue) _status.Text = "ממתין לתמונה...";
+        else if ((DateTime.UtcNow - _lastFrame).TotalSeconds > 4) _status.Text = "המסך לא מתעדכן: החיבור איטי או שהצד השני במסך מוגן (UAC/נעילה)";
+        else _status.Text = $"מחובר · {_size} · {fps} תמונות/שנייה";
+    }
     void OnFrame(byte[] jpeg)
     {
         Bitmap bmp;
@@ -59,11 +73,14 @@ sealed class ViewerForm : Form
             using var img = Image.FromStream(ms);
             bmp = new Bitmap(img);
         }
-        catch (ArgumentException) { return; }
+        catch (ArgumentException) { Send(new { t = "ack" }); return; }
         OnUi(() =>
         {
             _screen.SetFrame(bmp);
-            if (_frames++ == 0) _status.Text = $"מחובר · {bmp.Width}×{bmp.Height}";
+            _frames++;
+            _lastFrame = DateTime.UtcNow;
+            _size = $"{bmp.Width}×{bmp.Height}";
+            Send(new { t = "ack" });   // lets the other side send the next frame
         });
     }
 
@@ -88,6 +105,7 @@ sealed class ViewerForm : Form
 
     protected override void OnFormClosed(FormClosedEventArgs e)
     {
+        _statsTimer.Dispose();
         _screen.ReleaseKeys();
         _outgoing.Writer.TryComplete();
         if (!_ended && _relay.IsOpen)

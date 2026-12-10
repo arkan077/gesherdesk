@@ -10,10 +10,13 @@ sealed class ScreenCapturer : IDisposable
     readonly ImageCodecInfo _jpeg = ImageCodecInfo.GetImageEncoders().First(c => c.MimeType == "image/jpeg");
     readonly EncoderParameters _params = new(1);
 
-    public ScreenCapturer(long quality = 55)
+    public ScreenCapturer(long quality = 50)
     {
         _params.Param[0] = new EncoderParameter(System.Drawing.Imaging.Encoder.Quality, quality);
     }
+
+    /// <summary>Frames wider than this are scaled down, to keep them small on slow connections.</summary>
+    const int MaxWidth = 1600;
 
     public byte[] CaptureJpeg()
     {
@@ -21,11 +24,28 @@ sealed class ScreenCapturer : IDisposable
         using var bmp = new Bitmap(bounds.Width, bounds.Height, PixelFormat.Format24bppRgb);
         using (var g = Graphics.FromImage(bmp))
         {
-            g.CopyFromScreen(bounds.Left, bounds.Top, 0, 0, bounds.Size, CopyPixelOperation.SourceCopy);
+            // CaptureBlt includes layered (transparent / always-on-top) windows in the copy.
+            g.CopyFromScreen(bounds.Left, bounds.Top, 0, 0, bounds.Size,
+                CopyPixelOperation.SourceCopy | CopyPixelOperation.CaptureBlt);
             DrawCursor(g, bounds);
         }
+
         using var ms = new MemoryStream();
-        bmp.Save(ms, _jpeg, _params);
+        if (bounds.Width > MaxWidth)
+        {
+            int h = (int)Math.Round(bounds.Height * (double)MaxWidth / bounds.Width);
+            using var small = new Bitmap(MaxWidth, h, PixelFormat.Format24bppRgb);
+            using (var g = Graphics.FromImage(small))
+            {
+                g.InterpolationMode = System.Drawing.Drawing2D.InterpolationMode.Bilinear;
+                g.DrawImage(bmp, 0, 0, MaxWidth, h);
+            }
+            small.Save(ms, _jpeg, _params);
+        }
+        else
+        {
+            bmp.Save(ms, _jpeg, _params);
+        }
         return ms.ToArray();
     }
 

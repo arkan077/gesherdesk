@@ -19,7 +19,7 @@ import http from 'node:http';
 
 const PORT = Number(process.env.PORT || 8080);
 const DATA_FILE = process.env.DATA_FILE || './ids.json';
-const MAX_BUFFERED = 4 * 1024 * 1024;        // drop frames when the controller is slow
+const MAX_BUFFERED = 1024 * 1024;        // drop frames when the controller is slow
 const CONNECT_LIMIT_PER_MIN = 10;            // connect attempts per IP per minute
 
 // id -> sha256(token). Lets a host keep its ID across restarts and stops anyone else
