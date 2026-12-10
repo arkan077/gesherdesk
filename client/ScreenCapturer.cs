@@ -28,17 +28,10 @@ sealed class ScreenCapturer : IDisposable
             // tooltips and many popups. Without it those never show up on the controller's side,
             // which looks as if clicks do nothing. (Graphics.CopyFromScreen cannot pass CAPTUREBLT
             // together with SRCCOPY: it throws on combined flags.)
-            var hdcDest = g.GetHdc();
-            var hdcScreen = GetDC(IntPtr.Zero);
-            try
+            if (!_useBitBlt || !TryBitBlt(g, bounds))
             {
-                if (!BitBlt(hdcDest, 0, 0, bounds.Width, bounds.Height, hdcScreen, bounds.Left, bounds.Top, SRCCOPY | CAPTUREBLT))
-                    throw new System.ComponentModel.Win32Exception(Marshal.GetLastWin32Error());
-            }
-            finally
-            {
-                ReleaseDC(IntPtr.Zero, hdcScreen);
-                g.ReleaseHdc(hdcDest);
+                _useBitBlt = false;   // this machine refuses CAPTUREBLT: use the plain copy from now on
+                g.CopyFromScreen(bounds.Left, bounds.Top, 0, 0, bounds.Size, CopyPixelOperation.SourceCopy);
             }
             DrawCursor(g, bounds);
         }
@@ -60,6 +53,28 @@ sealed class ScreenCapturer : IDisposable
             bmp.Save(ms, _jpeg, _params);
         }
         return ms.ToArray();
+    }
+
+    bool _useBitBlt = true;
+
+    static bool TryBitBlt(Graphics g, Rectangle bounds)
+    {
+        var hdcDest = g.GetHdc();
+        var hdcScreen = GetDC(IntPtr.Zero);
+        try
+        {
+            return hdcScreen != IntPtr.Zero &&
+                   BitBlt(hdcDest, 0, 0, bounds.Width, bounds.Height, hdcScreen, bounds.Left, bounds.Top, SRCCOPY | CAPTUREBLT);
+        }
+        catch
+        {
+            return false;
+        }
+        finally
+        {
+            if (hdcScreen != IntPtr.Zero) ReleaseDC(IntPtr.Zero, hdcScreen);
+            g.ReleaseHdc(hdcDest);
+        }
     }
 
     static void DrawCursor(Graphics g, Rectangle bounds)

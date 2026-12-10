@@ -199,7 +199,7 @@ sealed class HostService : IDisposable
                     if (lastErrorReport == 0 || Environment.TickCount64 - lastErrorReport > 5000)
                     {
                         lastErrorReport = Environment.TickCount64;
-                        await relay.SendJsonAsync(new { t = "status", msg = "לכידת המסך נכשלה: " + ex.Message });
+                        await relay.SendJsonAsync(new { t = "status", msg = $"לכידת המסך נכשלה: {ex.GetType().Name}: {ex.Message}" });
                     }
                     await Task.Delay(500, ct);
                     continue;
