@@ -20,7 +20,7 @@ sealed class SessionIndicatorForm : Form
         RightToLeft = RightToLeft.Yes;
         RightToLeftLayout = true;
         AutoScaleMode = AutoScaleMode.Dpi;
-        Size = new Size(520, 44);
+        Size = new Size(560, 60);
         StartPosition = FormStartPosition.Manual;
         var area = Screen.PrimaryScreen!.WorkingArea;
         Location = new Point(area.Left + (area.Width - Width) / 2, area.Top);
@@ -47,13 +47,29 @@ sealed class SessionIndicatorForm : Form
         };
         disconnect.Click += (_, _) => DisconnectClicked?.Invoke();
 
+        var stats = new Label
+        {
+            ForeColor = Color.FromArgb(255, 220, 220),
+            Font = new Font("Segoe UI", 8.5f),
+            Dock = DockStyle.Bottom,
+            Height = 18,
+            TextAlign = ContentAlignment.MiddleRight,
+            Padding = new Padding(0, 0, 12, 0),
+        };
+
         Controls.Add(label);
+        Controls.Add(stats);
         Controls.Add(disconnect);
 
         // Blink gently so the session is hard to miss.
         var blink = new System.Windows.Forms.Timer { Interval = 800 };
         bool dim = false;
-        blink.Tick += (_, _) => { dim = !dim; label.ForeColor = dim ? Color.FromArgb(255, 210, 210) : Color.White; TopMost = true; };
+        blink.Tick += (_, _) =>
+        {
+            dim = !dim;
+            label.ForeColor = dim ? Color.FromArgb(255, 210, 210) : Color.White;
+            stats.Text = $"התקבלו: {InputInjector.Moves} תנועות · {InputInjector.Clicks} לחיצות · {InputInjector.KeyPresses} מקשים · נחסמו: {InputInjector.Refused}";
+        };
         blink.Start();
         FormClosed += (_, _) => blink.Dispose();
     }

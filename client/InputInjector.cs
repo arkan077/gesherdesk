@@ -29,6 +29,7 @@ static class InputInjector
     static void Inject(INPUT input)
     {
         if (SendInput(1, new[] { input }, Marshal.SizeOf<INPUT>()) != 0) return;
+        Refused++;
         int err = Marshal.GetLastWin32Error();
         if (Environment.TickCount64 - _lastErrorReport < 3000) return;
         _lastErrorReport = Environment.TickCount64;
@@ -37,8 +38,19 @@ static class InputInjector
             : $"Windows חסם את הקלט (שגיאה {err}).");
     }
 
+    // Diagnostics shown on the session bar: what arrived, and what Windows refused.
+    public static int Moves, Clicks, KeyPresses, Refused;
+
+    public static void ResetStats() => Moves = Clicks = KeyPresses = Refused = 0;
+
     public static void Handle(JsonElement m)
     {
+        switch (m.Str("t"))
+        {
+            case "mm": Moves++; break;
+            case "md": Clicks++; break;
+            case "kd": KeyPresses++; break;
+        }
         switch (m.Str("t"))
         {
             case "mm": Move(m.Num("x"), m.Num("y")); break;

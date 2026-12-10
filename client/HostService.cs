@@ -148,6 +148,7 @@ sealed class HostService : IDisposable
     void StartSession(string name)
     {
         _sessionActive = true;
+        InputInjector.ResetStats();
         _indicator = new SessionIndicatorForm(name);
         _indicator.DisconnectClicked += () => EndSession(notifyRelay: true);
         _indicator.Show();
