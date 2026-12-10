@@ -1,0 +1,223 @@
+using System.Text.Json;
+using System.Threading.Channels;
+
+namespace GesherDesk;
+
+/// <summary>The controller's window: shows the remote screen and sends mouse and keyboard input.</summary>
+sealed class ViewerForm : Form
+{
+    readonly RelayConnection _relay;
+    readonly RemoteScreen _screen = new() { Dock = DockStyle.Fill };
+    readonly Channel<object> _outgoing = Channel.CreateUnbounded<object>(new UnboundedChannelOptions { SingleReader = true });
+    readonly Label _status;
+    bool _ended;
+
+    public ViewerForm(RelayConnection relay, string remoteId)
+    {
+        _relay = relay;
+        Text = $"GesherDesk: {remoteId}";
+        Size = new Size(1280, 800);
+        StartPosition = FormStartPosition.CenterScreen;
+        AutoScaleMode = AutoScaleMode.Dpi;
+        BackColor = Color.Black;
+
+        var bar = new FlowLayoutPanel { Dock = DockStyle.Top, Height = 38, BackColor = Color.FromArgb(28, 32, 40), Padding = new Padding(6, 4, 6, 4) };
+        var disconnect = new Button { Text = "נתק", Width = 90, Height = 28, FlatStyle = FlatStyle.Flat, ForeColor = Color.White, BackColor = Color.FromArgb(200, 30, 45) };
+        disconnect.Click += (_, _) => Close();
+        var win = new Button { Text = "מקש Windows", Width = 120, Height = 28, FlatStyle = FlatStyle.Flat, ForeColor = Color.White };
+        win.Click += (_, _) => { Send(new { t = "kd", k = 0x5B }); Send(new { t = "ku", k = 0x5B }); _screen.Focus(); };
+        _status = new Label { ForeColor = Color.Gainsboro, AutoSize = true, Padding = new Padding(10, 6, 0, 0), Text = "ממתין לתמונה..." };
+        bar.Controls.AddRange(new Control[] { disconnect, win, _status });
+
+        Controls.Add(_screen);
+        Controls.Add(bar);
+
+        _screen.Input += Send;
+        _relay.BinaryMessage += OnFrame;
+        _relay.TextMessage += OnText;
+        _relay.Closed += _ => OnUi(() => RemoteEnded("החיבור לשרת נותק"));
+
+        Shown += (_, _) => _screen.Focus();
+        _ = Task.Run(SendLoop);
+    }
+
+    void Send(object message) => _outgoing.Writer.TryWrite(message);
+
+    async Task SendLoop()
+    {
+        await foreach (var message in _outgoing.Reader.ReadAllAsync())
+            await _relay.SendJsonAsync(message);
+    }
+
+    int _frames;
+    void OnFrame(byte[] jpeg)
+    {
+        Bitmap bmp;
+        try
+        {
+            using var ms = new MemoryStream(jpeg);
+            using var img = Image.FromStream(ms);
+            bmp = new Bitmap(img);
+        }
+        catch (ArgumentException) { return; }
+        OnUi(() =>
+        {
+            _screen.SetFrame(bmp);
+            if (_frames++ == 0) _status.Text = $"מחובר · {bmp.Width}×{bmp.Height}";
+        });
+    }
+
+    void OnText(JsonElement m)
+    {
+        if (m.Str("type") == "ended") OnUi(() => RemoteEnded("הצד השני סיים את הסשן"));
+    }
+
+    void RemoteEnded(string reason)
+    {
+        if (_ended) return;
+        _ended = true;
+        MessageBox.Show(this, reason, "GesherDesk", MessageBoxButtons.OK, MessageBoxIcon.Information);
+        Close();
+    }
+
+    void OnUi(Action action)
+    {
+        if (IsDisposed || !IsHandleCreated) return;
+        try { BeginInvoke(action); } catch (InvalidOperationException) { }
+    }
+
+    protected override void OnFormClosed(FormClosedEventArgs e)
+    {
+        _screen.ReleaseKeys();
+        _outgoing.Writer.TryComplete();
+        if (!_ended && _relay.IsOpen)
+        {
+            // Best effort: tell the other side, then drop the connection.
+            try { Task.Run(() => _relay.SendJsonAsync(new { type = "end" })).Wait(1000); } catch { }
+        }
+        _relay.Dispose();
+        base.OnFormClosed(e);
+    }
+}
+
+/// <summary>Draws the remote screen scaled to fit and turns local input into remote input messages.</summary>
+sealed class RemoteScreen : Control
+{
+    Bitmap? _frame;
+    readonly HashSet<int> _keysDown = new();
+    DateTime _lastMove = DateTime.MinValue;
+
+    public event Action<object>? Input;
+
+    public RemoteScreen()
+    {
+        SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.UserPaint | ControlStyles.Selectable, true);
+        TabStop = true;
+        BackColor = Color.Black;
+    }
+
+    public void SetFrame(Bitmap bmp)
+    {
+        var old = _frame;
+        _frame = bmp;
+        old?.Dispose();
+        Invalidate();
+    }
+
+    Rectangle ImageRect()
+    {
+        if (_frame == null) return Rectangle.Empty;
+        double scale = Math.Min((double)Width / _frame.Width, (double)Height / _frame.Height);
+        int w = (int)(_frame.Width * scale), h = (int)(_frame.Height * scale);
+        return new Rectangle((Width - w) / 2, (Height - h) / 2, w, h);
+    }
+
+    protected override void OnPaint(PaintEventArgs e)
+    {
+        e.Graphics.Clear(Color.Black);
+        if (_frame == null) return;
+        e.Graphics.InterpolationMode = System.Drawing.Drawing2D.InterpolationMode.Bilinear;
+        e.Graphics.DrawImage(_frame, ImageRect());
+    }
+
+    protected override void OnResize(EventArgs e) { base.OnResize(e); Invalidate(); }
+
+    bool ToRemote(Point p, out double x, out double y)
+    {
+        var r = ImageRect();
+        x = y = 0;
+        if (r.Width == 0 || r.Height == 0) return false;
+        x = Math.Clamp((p.X - r.X) / (double)r.Width, 0, 1);
+        y = Math.Clamp((p.Y - r.Y) / (double)r.Height, 0, 1);
+        return true;
+    }
+
+    static int ButtonCode(MouseButtons b) => b switch { MouseButtons.Right => 1, MouseButtons.Middle => 2, _ => 0 };
+
+    protected override void OnMouseMove(MouseEventArgs e)
+    {
+        base.OnMouseMove(e);
+        if ((DateTime.UtcNow - _lastMove).TotalMilliseconds < 15) return;   // ~60 moves/s is plenty
+        _lastMove = DateTime.UtcNow;
+        if (ToRemote(e.Location, out var x, out var y)) Input?.Invoke(new { t = "mm", x, y });
+    }
+
+    protected override void OnMouseDown(MouseEventArgs e)
+    {
+        base.OnMouseDown(e);
+        Focus();
+        if (ToRemote(e.Location, out var x, out var y)) Input?.Invoke(new { t = "md", b = ButtonCode(e.Button), x, y });
+    }
+
+    protected override void OnMouseUp(MouseEventArgs e)
+    {
+        base.OnMouseUp(e);
+        if (ToRemote(e.Location, out var x, out var y)) Input?.Invoke(new { t = "mu", b = ButtonCode(e.Button), x, y });
+    }
+
+    protected override void OnMouseWheel(MouseEventArgs e)
+    {
+        base.OnMouseWheel(e);
+        Input?.Invoke(new { t = "mw", d = e.Delta });
+    }
+
+    // Send every key to the remote side, including Tab, arrows and Alt combinations.
+    protected override bool IsInputKey(Keys keyData) => true;
+
+    protected override bool ProcessCmdKey(ref Message msg, Keys keyData) => false;
+
+    protected override void OnKeyDown(KeyEventArgs e)
+    {
+        int vk = (int)e.KeyCode;
+        _keysDown.Add(vk);
+        Input?.Invoke(new { t = "kd", k = vk });
+        e.Handled = e.SuppressKeyPress = true;
+    }
+
+    protected override void OnKeyUp(KeyEventArgs e)
+    {
+        int vk = (int)e.KeyCode;
+        _keysDown.Remove(vk);
+        Input?.Invoke(new { t = "ku", k = vk });
+        e.Handled = true;
+    }
+
+    protected override void OnLostFocus(EventArgs e)
+    {
+        base.OnLostFocus(e);
+        ReleaseKeys();
+    }
+
+    /// <summary>Lift every key we pressed, so nothing stays stuck on the remote side.</summary>
+    public void ReleaseKeys()
+    {
+        foreach (var vk in _keysDown) Input?.Invoke(new { t = "ku", k = vk });
+        _keysDown.Clear();
+    }
+
+    protected override void Dispose(bool disposing)
+    {
+        if (disposing) _frame?.Dispose();
+        base.Dispose(disposing);
+    }
+}

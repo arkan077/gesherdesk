@@ -1,0 +1,254 @@
+using System.Diagnostics;
+using System.Net.WebSockets;
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json;
+
+namespace GesherDesk;
+
+/// <summary>
+/// The "allow remote control" side. Keeps a connection to the relay, checks the password of
+/// incoming requests, asks the person at this computer for consent, and while a session is
+/// active streams the screen and replays the controller's input. A session is always visible
+/// through <see cref="SessionIndicatorForm"/>, and can be ended from it at any moment.
+/// </summary>
+sealed class HostService : IDisposable
+{
+    const int MaxFailedAttempts = 5;
+    static readonly TimeSpan LockoutTime = TimeSpan.FromMinutes(5);
+    const string PasswordChars = "abcdefghjkmnpqrstuvwxyz23456789";
+
+    readonly Settings _settings;
+    readonly Control _ui;                  // used to marshal onto the UI thread
+    RelayConnection? _relay;
+    CancellationTokenSource? _captureCts;
+    SessionIndicatorForm? _indicator;
+    volatile bool _sessionActive;
+    int _failedAttempts;
+    DateTime _lockedUntil = DateTime.MinValue;
+    bool _disposed;
+
+    public string Password { get; private set; } = NewPassword();
+    public string? Id { get; private set; }
+
+    public event Action? Changed;            // Id, Password or status changed (UI thread)
+    public string Status { get; private set; } = "לא מחובר";
+
+    public HostService(Settings settings, Control ui)
+    {
+        _settings = settings;
+        _ui = ui;
+    }
+
+    public static string NewPassword() =>
+        string.Create(6, 0, (span, _) =>
+        {
+            for (int i = 0; i < span.Length; i++) span[i] = PasswordChars[RandomNumberGenerator.GetInt32(PasswordChars.Length)];
+        });
+
+    public void RegeneratePassword()
+    {
+        Password = NewPassword();
+        _failedAttempts = 0;
+        RaiseChanged();
+    }
+
+    public async Task StartAsync()
+    {
+        StopRelay();
+        SetStatus("מתחבר לשרת...");
+        var relay = new RelayConnection();
+        relay.TextMessage += OnText;
+        relay.Closed += OnClosed;
+        _relay = relay;
+        try
+        {
+            await relay.ConnectAsync(_settings.ServerUrl);
+            await relay.SendJsonAsync(new { type = "register", id = _settings.HostId, token = _settings.HostToken });
+        }
+        catch (Exception ex)
+        {
+            SetStatus("אין חיבור לשרת: " + ex.Message);
+            ScheduleReconnect(relay);
+        }
+    }
+
+    void OnText(JsonElement m)
+    {
+        var type = m.Str("type");
+        if (type == null)
+        {
+            // Input from the controller: only honoured while a consented session is active.
+            if (_sessionActive) InputInjector.Handle(m);
+            return;
+        }
+
+        switch (type)
+        {
+            case "registered":
+                _settings.HostId = Id = m.Str("id");
+                _settings.HostToken = m.Str("token");
+                _settings.Save();
+                SetStatus("מוכן לקבל חיבור");
+                break;
+
+            case "request":
+                OnUi(() => HandleRequest(m.Str("password") ?? "", m.Str("name") ?? "לא ידוע"));
+                break;
+
+            case "ended":
+                OnUi(() => EndSession(notifyRelay: false));
+                break;
+        }
+    }
+
+    async void HandleRequest(string password, string name)
+    {
+        if (_relay == null) return;
+
+        if (_sessionActive)
+        {
+            await _relay.SendJsonAsync(new { type = "reject", reason = "busy" });
+            return;
+        }
+        if (DateTime.UtcNow < _lockedUntil)
+        {
+            await _relay.SendJsonAsync(new { type = "reject", reason = "locked" });
+            return;
+        }
+        if (!CryptographicOperations.FixedTimeEquals(Encoding.UTF8.GetBytes(password), Encoding.UTF8.GetBytes(Password)))
+        {
+            if (++_failedAttempts >= MaxFailedAttempts)
+            {
+                _lockedUntil = DateTime.UtcNow + LockoutTime;
+                _failedAttempts = 0;
+                SetStatus("יותר מדי ניסיונות עם סיסמה שגויה. חיבורים חסומים ל-5 דקות.");
+            }
+            await _relay.SendJsonAsync(new { type = "reject", reason = "bad_password" });
+            return;
+        }
+
+        // Correct password: the person at this computer still has to agree.
+        using var consent = new ConsentForm(name);
+        var answer = consent.ShowDialog();
+        if (answer != DialogResult.Yes || _relay == null || !_relay.IsOpen)
+        {
+            if (_relay != null) await _relay.SendJsonAsync(new { type = "reject", reason = "declined" });
+            return;
+        }
+
+        await _relay.SendJsonAsync(new { type = "accept" });
+        StartSession(name);
+    }
+
+    void StartSession(string name)
+    {
+        _sessionActive = true;
+        _indicator = new SessionIndicatorForm(name);
+        _indicator.DisconnectClicked += () => EndSession(notifyRelay: true);
+        _indicator.Show();
+        SetStatus($"בשליטה מרחוק על ידי {name}");
+
+        _captureCts = new CancellationTokenSource();
+        var token = _captureCts.Token;
+        var relay = _relay!;
+        _ = Task.Run(() => CaptureLoop(relay, token));
+    }
+
+    static async Task CaptureLoop(RelayConnection relay, CancellationToken ct)
+    {
+        const int frameMs = 100; // ~10 frames per second
+        using var capturer = new ScreenCapturer();
+        while (!ct.IsCancellationRequested && relay.IsOpen)
+        {
+            var sw = Stopwatch.StartNew();
+            try
+            {
+                var jpeg = capturer.CaptureJpeg();
+                await relay.SendAsync(jpeg, WebSocketMessageType.Binary);
+            }
+            catch (Exception ex) when (ex is not OutOfMemoryException)
+            {
+                // Happens on the secure desktop (UAC prompt, lock screen): try again shortly.
+                try { await Task.Delay(500, ct); } catch (OperationCanceledException) { break; }
+                continue;
+            }
+            var wait = frameMs - (int)sw.ElapsedMilliseconds;
+            if (wait > 0)
+            {
+                try { await Task.Delay(wait, ct); } catch (OperationCanceledException) { break; }
+            }
+        }
+    }
+
+    /// <summary>Ends the current session (UI thread). A new password is issued afterwards.</summary>
+    public void EndSession(bool notifyRelay)
+    {
+        if (!_sessionActive) return;
+        _sessionActive = false;
+        _captureCts?.Cancel();
+        _captureCts = null;
+        InputInjector.ReleaseAll();
+        if (notifyRelay && _relay != null) _ = _relay.SendJsonAsync(new { type = "end" });
+        _indicator?.CloseForGood();
+        _indicator = null;
+        Password = NewPassword();
+        SetStatus("הסשן הסתיים. הונפקה סיסמה חדשה.");
+    }
+
+    void OnClosed(string reason)
+    {
+        var relay = _relay;
+        OnUi(() =>
+        {
+            EndSession(notifyRelay: false);
+            SetStatus("החיבור לשרת נותק. מנסה שוב...");
+        });
+        if (relay != null) ScheduleReconnect(relay);
+    }
+
+    void ScheduleReconnect(RelayConnection failed)
+    {
+        _ = Task.Run(async () =>
+        {
+            await Task.Delay(5000);
+            if (!_disposed && ReferenceEquals(_relay, failed))
+                OnUi(async () => await StartAsync());
+        });
+    }
+
+    void StopRelay()
+    {
+        if (_relay == null) return;
+        _relay.TextMessage -= OnText;
+        _relay.Closed -= OnClosed;
+        _relay.Dispose();
+        _relay = null;
+    }
+
+    void SetStatus(string status)
+    {
+        Status = status;
+        RaiseChanged();
+    }
+
+    void RaiseChanged()
+    {
+        if (_ui.IsDisposed) return;
+        if (_ui.InvokeRequired) OnUi(() => Changed?.Invoke());
+        else Changed?.Invoke();
+    }
+
+    void OnUi(Action action)
+    {
+        if (_ui.IsDisposed || !_ui.IsHandleCreated) return;
+        try { _ui.BeginInvoke(action); } catch (InvalidOperationException) { }
+    }
+
+    public void Dispose()
+    {
+        _disposed = true;
+        if (_sessionActive) EndSession(notifyRelay: true);
+        StopRelay();
+    }
+}

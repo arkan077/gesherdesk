@@ -1,0 +1,80 @@
+namespace GesherDesk;
+
+/// <summary>
+/// A bar that stays on top of every window while someone controls this computer,
+/// with a button that ends the session immediately. It cannot be hidden or closed
+/// any other way while the session lasts.
+/// </summary>
+sealed class SessionIndicatorForm : Form
+{
+    bool _allowClose;
+    public event Action? DisconnectClicked;
+
+    public SessionIndicatorForm(string controllerName)
+    {
+        FormBorderStyle = FormBorderStyle.None;
+        TopMost = true;
+        ShowInTaskbar = true;
+        Text = "GesherDesk: שליטה מרחוק פעילה";
+        BackColor = Color.FromArgb(200, 30, 45);
+        RightToLeft = RightToLeft.Yes;
+        RightToLeftLayout = true;
+        AutoScaleMode = AutoScaleMode.Dpi;
+        Size = new Size(520, 44);
+        StartPosition = FormStartPosition.Manual;
+        var area = Screen.PrimaryScreen!.WorkingArea;
+        Location = new Point(area.Left + (area.Width - Width) / 2, area.Top);
+
+        var label = new Label
+        {
+            Text = $"● {controllerName} שולט במחשב הזה",
+            ForeColor = Color.White,
+            Font = new Font("Segoe UI", 10.5f, FontStyle.Bold),
+            AutoSize = false,
+            TextAlign = ContentAlignment.MiddleRight,
+            Dock = DockStyle.Fill,
+            Padding = new Padding(0, 0, 12, 0),
+        };
+        var disconnect = new Button
+        {
+            Text = "נתק עכשיו",
+            Dock = DockStyle.Left,
+            Width = 120,
+            FlatStyle = FlatStyle.Flat,
+            BackColor = Color.White,
+            ForeColor = Color.FromArgb(200, 30, 45),
+            Font = new Font("Segoe UI", 10f, FontStyle.Bold),
+        };
+        disconnect.Click += (_, _) => DisconnectClicked?.Invoke();
+
+        Controls.Add(label);
+        Controls.Add(disconnect);
+
+        // Blink gently so the session is hard to miss.
+        var blink = new System.Windows.Forms.Timer { Interval = 800 };
+        bool dim = false;
+        blink.Tick += (_, _) => { dim = !dim; label.ForeColor = dim ? Color.FromArgb(255, 210, 210) : Color.White; TopMost = true; };
+        blink.Start();
+        FormClosed += (_, _) => blink.Dispose();
+    }
+
+    protected override bool ShowWithoutActivation => true;
+
+    protected override void OnFormClosing(FormClosingEventArgs e)
+    {
+        if (!_allowClose && e.CloseReason == CloseReason.UserClosing)
+        {
+            // Closing the bar means "end the session".
+            e.Cancel = true;
+            BeginInvoke(new Action(() => DisconnectClicked?.Invoke()));
+            return;
+        }
+        base.OnFormClosing(e);
+    }
+
+    public void CloseForGood()
+    {
+        _allowClose = true;
+        Close();
+    }
+}
