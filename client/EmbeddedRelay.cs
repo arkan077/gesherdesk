@@ -174,6 +174,7 @@ sealed class EmbeddedRelay : IDisposable
             }
             JsonElement m0;
             try { using var d = JsonDocument.Parse(data); m0 = d.RootElement.Clone(); } catch { return; }
+            if (m0.Str("type") == "ping") return;
             if (m0.Str("type") == "end") { await Unpair(p, notifySelf: true); return; }
             await Send(partner, data, WebSocketMessageType.Text);
             return;

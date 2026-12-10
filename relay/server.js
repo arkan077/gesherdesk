@@ -15,6 +15,7 @@
 import { WebSocketServer } from 'ws';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
+import http from 'node:http';
 
 const PORT = Number(process.env.PORT || 8080);
 const DATA_FILE = process.env.DATA_FILE || './ids.json';
@@ -70,7 +71,11 @@ function cleanup(ws) {
 }
 
 export function startServer(port = PORT) {
-  const wss = new WebSocketServer({ port, maxPayload: 16 * 1024 * 1024 });
+  // Plain HTTP answers health checks (hosting platforms probe "/"); WebSockets upgrade on the same port.
+  const server = http.createServer((req, res) => { res.writeHead(200, { 'content-type': 'text/plain' }); res.end('GesherDesk relay OK\n'); });
+  const wss = new WebSocketServer({ server, maxPayload: 16 * 1024 * 1024 });
+  server.listen(port);
+  wss.on('close', () => server.close());
 
   wss.on('connection', (ws, req) => {
     ws.ip = req.headers['x-forwarded-for']?.split(',')[0].trim() || req.socket.remoteAddress;
@@ -85,6 +90,7 @@ export function startServer(port = PORT) {
           return;
         }
         let m; try { m = JSON.parse(data.toString()); } catch { return; }
+        if (m.type === 'ping') return;
         if (m.type === 'end') { unpair(ws, true); return; }
         ws.peer.send(data.toString());
         return;

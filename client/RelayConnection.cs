@@ -23,6 +23,22 @@ public sealed class RelayConnection : IDisposable
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
         await _ws.ConnectAsync(new Uri(url), timeout.Token);
         _ = Task.Run(ReceiveLoop);
+        _ = Task.Run(HeartbeatLoop);
+    }
+
+    // An application-level message every 30 s keeps hosted relays (which may idle out
+    // connections that only carry WebSocket control frames) from dropping us.
+    async Task HeartbeatLoop()
+    {
+        try
+        {
+            while (!_cts.IsCancellationRequested && _ws.State == WebSocketState.Open)
+            {
+                await Task.Delay(TimeSpan.FromSeconds(30), _cts.Token).ConfigureAwait(false);
+                await SendJsonAsync(new { type = "ping" }).ConfigureAwait(false);
+            }
+        }
+        catch (OperationCanceledException) { }
     }
 
     public Task SendJsonAsync(object message) =>

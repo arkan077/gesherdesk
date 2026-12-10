@@ -1,0 +1,9 @@
+services:
+  - type: web
+    name: gesherdesk-relay
+    runtime: node
+    plan: free
+    rootDir: relay
+    buildCommand: npm install
+    startCommand: node server.js
+    healthCheckPath: /
