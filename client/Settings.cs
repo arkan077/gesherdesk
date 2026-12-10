@@ -10,38 +10,8 @@ public sealed class Settings
     public string ServerUrl { get; set; } = PublicServer;
     public string? HostId { get; set; }
     public string? HostToken { get; set; }
-    public bool RunLocalRelay { get; set; }
-
-    /// <summary>
-    /// Unattended access: set on this computer by its owner. Lets someone who knows the
-    /// permanent password connect without the accept prompt. The session bar is still shown.
-    /// </summary>
-    public bool UnattendedEnabled { get; set; }
-    public string? UnattendedSalt { get; set; }
-    public string? UnattendedHash { get; set; }
-
-    public void SetUnattendedPassword(string password)
-    {
-        var salt = System.Security.Cryptography.RandomNumberGenerator.GetBytes(16);
-        UnattendedSalt = Convert.ToBase64String(salt);
-        UnattendedHash = Convert.ToBase64String(HashPassword(password, salt));
-    }
-
-    public bool CheckUnattendedPassword(string password)
-    {
-        if (!UnattendedEnabled || UnattendedSalt == null || UnattendedHash == null || password.Length == 0) return false;
-        try
-        {
-            var expected = Convert.FromBase64String(UnattendedHash);
-            var actual = HashPassword(password, Convert.FromBase64String(UnattendedSalt));
-            return System.Security.Cryptography.CryptographicOperations.FixedTimeEquals(expected, actual);
-        }
-        catch (FormatException) { return false; }
-    }
-
-    static byte[] HashPassword(string password, byte[] salt) =>
-        System.Security.Cryptography.Rfc2898DeriveBytes.Pbkdf2(
-            password, salt, 200_000, System.Security.Cryptography.HashAlgorithmName.SHA256, 32);
+    /// <summary>This computer's password, kept until the user asks for a new one.</summary>
+    public string? HostPassword { get; set; }
 
     static string FilePath => Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "GesherDesk", "settings.json");
@@ -53,8 +23,8 @@ public sealed class Settings
             if (File.Exists(FilePath))
             {
                 var s = JsonSerializer.Deserialize<Settings>(File.ReadAllText(FilePath)) ?? new Settings();
-                // Versions before 0.1.5 defaulted to a local server: move them to the public one.
-                if (s.ServerUrl == "ws://localhost:8080" && !s.RunLocalRelay) s.ServerUrl = PublicServer;
+                // Earlier versions could point at a local server: always use the public one now.
+                if (s.ServerUrl.Contains("localhost") || s.ServerUrl.Contains("127.0.0.1")) s.ServerUrl = PublicServer;
                 return s;
             }
         }

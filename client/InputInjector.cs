@@ -21,6 +21,21 @@ static class InputInjector
     };
 
     static readonly HashSet<ushort> Down = new();
+    static long _lastErrorReport;
+
+    /// <summary>Raised (throttled) when Windows refuses injected input, e.g. over an elevated window.</summary>
+    public static event Action<string>? Error;
+
+    static void Inject(INPUT input)
+    {
+        if (SendInput(1, new[] { input }, Marshal.SizeOf<INPUT>()) != 0) return;
+        int err = Marshal.GetLastWin32Error();
+        if (Environment.TickCount64 - _lastErrorReport < 3000) return;
+        _lastErrorReport = Environment.TickCount64;
+        Error?.Invoke(err == 5
+            ? "Windows חסם את הקלט: החלון בצד השני רץ כמנהל. הפעל שם את GesherDesk כמנהל (קליק ימני > הפעל כמנהל)."
+            : $"Windows חסם את הקלט (שגיאה {err}).");
+    }
 
     public static void Handle(JsonElement m)
     {
@@ -67,7 +82,7 @@ static class InputInjector
             type = INPUT_MOUSE,
             U = new InputUnion { mi = new MOUSEINPUT { dx = dx, dy = dy, mouseData = data, dwFlags = flags } },
         };
-        SendInput(1, new[] { input }, Marshal.SizeOf<INPUT>());
+        Inject(input);
     }
 
     static void Key(ushort vk, bool down)
@@ -82,6 +97,6 @@ static class InputInjector
             type = INPUT_KEYBOARD,
             U = new InputUnion { ki = new KEYBDINPUT { wVk = vk, wScan = (ushort)MapVirtualKey(vk, 0), dwFlags = flags } },
         };
-        SendInput(1, new[] { input }, Marshal.SizeOf<INPUT>());
+        Inject(input);
     }
 }

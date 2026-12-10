@@ -15,15 +15,10 @@ sealed class MainForm : Form
     readonly Label _myId = new();
     readonly Label _myPassword = new();
     readonly Label _hostStatus = new();
-    readonly LinkLabel _unattendedLink = new();
     readonly TextBox _remoteId = new();
     readonly TextBox _remotePassword = new();
     readonly Button _connect = new();
     readonly Label _controlStatus = new();
-    readonly TextBox _serverUrl = new();
-    readonly Button _relayToggle = new();
-    readonly Label _relayInfo = new();
-    EmbeddedRelay? _localRelay;
 
     public MainForm()
     {
@@ -35,23 +30,21 @@ sealed class MainForm : Form
         FormBorderStyle = FormBorderStyle.FixedSingle;
         MaximizeBox = false;
         StartPosition = FormStartPosition.CenterScreen;
-        ClientSize = new Size(780, 520);
+        ClientSize = new Size(780, 404);
         BackColor = Color.FromArgb(244, 246, 248);
 
         BuildHeader();
         BuildHostCard();
         BuildControlCard();
-        BuildServerRow();
 
         _host = new HostService(_settings, this);
         _host.Changed += RefreshHost;
         Load += async (_, _) =>
         {
             RefreshHost();
-            if (_settings.RunLocalRelay) StartLocalRelay(showErrors: false);
             await _host.StartAsync();
         };
-        FormClosing += (_, _) => { _host.Dispose(); _localRelay?.Dispose(); };
+        FormClosing += (_, _) => _host.Dispose();
     }
 
     void BuildHeader()
@@ -85,7 +78,7 @@ sealed class MainForm : Form
 
     void BuildHostCard()
     {
-        var card = Card(20, "אפשר שליטה מרחוק", "תן את המזהה והסיסמה למי שאתה רוצה שיעזור לך. תמיד תתבקש לאשר לפני שמישהו מתחבר.");
+        var card = Card(20, "אפשר שליטה מרחוק", "מי שיש לו את המזהה והסיסמה יכול להתחבר. בזמן חיבור יופיע פס אדום עם כפתור ניתוק.");
 
         card.Controls.Add(new Label { Text = "המזהה שלך", ForeColor = Muted, AutoSize = true, Location = new Point(18, 96) });
         _myId.Font = new Font("Consolas", 22f, FontStyle.Bold);
@@ -105,20 +98,10 @@ sealed class MainForm : Form
         refresh.Click += (_, _) => _host.RegeneratePassword();
 
         _hostStatus.ForeColor = Muted;
-        _hostStatus.Location = new Point(18, 232);
-        _hostStatus.Size = new Size(320, 40);
+        _hostStatus.Location = new Point(18, 236);
+        _hostStatus.Size = new Size(320, 56);
 
-        _unattendedLink.AutoSize = true;
-        _unattendedLink.Location = new Point(18, 274);
-        _unattendedLink.LinkClicked += (_, _) =>
-        {
-            using var dlg = new UnattendedForm(_settings);
-            dlg.ShowDialog(this);
-            UpdateUnattendedLink();
-        };
-        UpdateUnattendedLink();
-
-        card.Controls.AddRange(new Control[] { _myId, _myPassword, refresh, _hostStatus, _unattendedLink });
+        card.Controls.AddRange(new Control[] { _myId, _myPassword, refresh, _hostStatus });
         Controls.Add(card);
     }
 
@@ -155,104 +138,6 @@ sealed class MainForm : Form
 
         card.Controls.AddRange(new Control[] { _remoteId, _remotePassword, _connect, _controlStatus });
         Controls.Add(card);
-    }
-
-    void BuildServerRow()
-    {
-        Controls.Add(new Label { Text = "כתובת שרת:", ForeColor = Muted, AutoSize = true, Location = new Point(20, 412) });
-        _serverUrl.Text = _settings.ServerUrl;
-        _serverUrl.Location = new Point(110, 408);
-        _serverUrl.Size = new Size(470, 28);
-        _serverUrl.RightToLeft = RightToLeft.No;
-        var save = new Button { Text = "שמור והתחבר מחדש", Location = new Point(590, 406), Size = new Size(170, 30), FlatStyle = FlatStyle.Flat };
-        save.Click += async (_, _) =>
-        {
-            var url = _serverUrl.Text.Trim();
-            if (!Uri.TryCreate(url, UriKind.Absolute, out var uri) || (uri.Scheme != "ws" && uri.Scheme != "wss"))
-            {
-                MessageBox.Show(this, "הכתובת צריכה להתחיל ב-ws:// או wss://", "GesherDesk");
-                return;
-            }
-            _settings.ServerUrl = url;
-            _settings.Save();
-            await _host.StartAsync();
-        };
-        Controls.Add(save);
-
-        _relayToggle.Location = new Point(20, 452);
-        _relayToggle.Size = new Size(210, 34);
-        _relayToggle.FlatStyle = FlatStyle.Flat;
-        _relayToggle.Click += async (_, _) =>
-        {
-            if (_localRelay == null)
-            {
-                if (!StartLocalRelay(showErrors: true)) return;
-            }
-            else
-            {
-                _localRelay.Dispose();
-                _localRelay = null;
-                _settings.RunLocalRelay = false;
-                _settings.ServerUrl = Settings.PublicServer;
-                _serverUrl.Text = _settings.ServerUrl;
-                _settings.Save();
-                UpdateRelayUi();
-            }
-            await _host.StartAsync();
-        };
-        _relayInfo.Location = new Point(240, 450);
-        _relayInfo.Size = new Size(520, 44);
-        _relayInfo.ForeColor = Muted;
-        Controls.Add(_relayToggle);
-        Controls.Add(_relayInfo);
-        UpdateRelayUi();
-    }
-
-    /// <summary>Runs the built-in server on this computer and points this app at it.</summary>
-    bool StartLocalRelay(bool showErrors)
-    {
-        try
-        {
-            var relay = new EmbeddedRelay();
-            relay.Start();
-            _localRelay = relay;
-        }
-        catch (Exception ex)
-        {
-            if (showErrors)
-                MessageBox.Show(this, "לא ניתן להפעיל את השרת (אולי פורט 8080 תפוס):\n" + ex.Message, "GesherDesk");
-            _settings.RunLocalRelay = false;
-            _settings.Save();
-            UpdateRelayUi();
-            return false;
-        }
-        _settings.RunLocalRelay = true;
-        _settings.ServerUrl = $"ws://127.0.0.1:{EmbeddedRelay.DefaultPort}";
-        _settings.Save();
-        _serverUrl.Text = _settings.ServerUrl;
-        UpdateRelayUi();
-        return true;
-    }
-
-    void UpdateRelayUi()
-    {
-        if (_localRelay != null)
-        {
-            _relayToggle.Text = "עצור את השרת במחשב הזה";
-            _relayInfo.Text = $"השרת פועל. במחשב השני הזן בכתובת שרת:  {_localRelay.LanUrl}\n(עובד באותה רשת. אם Windows שואל על חומת אש, אשר גישה.)";
-        }
-        else
-        {
-            _relayToggle.Text = "הפעל שרת במחשב הזה";
-            _relayInfo.Text = "ברירת המחדל היא השרת הציבורי, שעובד דרך האינטרנט. אפשר גם להפעיל שרת כאן לרשת המקומית בלבד.";
-        }
-    }
-
-    void UpdateUnattendedLink()
-    {
-        _unattendedLink.Text = _settings.UnattendedEnabled
-            ? "גישה ללא אישור: פעילה (שינוי)"
-            : "גישה ללא אישור (למחשב שלך)...";
     }
 
     void RefreshHost()

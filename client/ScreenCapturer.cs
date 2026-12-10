@@ -24,9 +24,22 @@ sealed class ScreenCapturer : IDisposable
         using var bmp = new Bitmap(bounds.Width, bounds.Height, PixelFormat.Format24bppRgb);
         using (var g = Graphics.FromImage(bmp))
         {
-            // Note: CopyFromScreen accepts only single CopyPixelOperation values; combining
-            // flags (e.g. SourceCopy | CaptureBlt) throws on every call.
-            g.CopyFromScreen(bounds.Left, bounds.Top, 0, 0, bounds.Size, CopyPixelOperation.SourceCopy);
+            // BitBlt with CAPTUREBLT also copies layered windows: the Start menu, context menus,
+            // tooltips and many popups. Without it those never show up on the controller's side,
+            // which looks as if clicks do nothing. (Graphics.CopyFromScreen cannot pass CAPTUREBLT
+            // together with SRCCOPY: it throws on combined flags.)
+            var hdcDest = g.GetHdc();
+            var hdcScreen = GetDC(IntPtr.Zero);
+            try
+            {
+                if (!BitBlt(hdcDest, 0, 0, bounds.Width, bounds.Height, hdcScreen, bounds.Left, bounds.Top, SRCCOPY | CAPTUREBLT))
+                    throw new System.ComponentModel.Win32Exception(Marshal.GetLastWin32Error());
+            }
+            finally
+            {
+                ReleaseDC(IntPtr.Zero, hdcScreen);
+                g.ReleaseHdc(hdcDest);
+            }
             DrawCursor(g, bounds);
         }
 

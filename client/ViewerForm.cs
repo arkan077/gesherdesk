@@ -62,8 +62,7 @@ sealed class ViewerForm : Form
     {
         int fps = _frames;
         _frames = 0;
-        bool stale = _lastFrame == DateTime.MinValue || (DateTime.UtcNow - _lastFrame).TotalSeconds > 4;
-        if (stale && _remoteStatus != null && (DateTime.UtcNow - _remoteStatusAt).TotalSeconds < 10) _status.Text = _remoteStatus;
+        if (_remoteStatus != null && (DateTime.UtcNow - _remoteStatusAt).TotalSeconds < 10) _status.Text = _remoteStatus;
         else if (_lastFrame == DateTime.MinValue) _status.Text = "ממתין לתמונה...";
         else if ((DateTime.UtcNow - _lastFrame).TotalSeconds > 4) _status.Text = "המסך לא מתעדכן: החיבור איטי או שהצד השני במסך מוגן (UAC/נעילה)";
         else _status.Text = $"מחובר · {_size} · {fps} תמונות/שנייה";

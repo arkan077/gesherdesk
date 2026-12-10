@@ -28,7 +28,7 @@ sealed class HostService : IDisposable
     DateTime _lockedUntil = DateTime.MinValue;
     bool _disposed;
 
-    public string Password { get; private set; } = NewPassword();
+    public string Password { get; private set; }
     public string? Id { get; private set; }
 
     public event Action? Changed;            // Id, Password or status changed (UI thread)
@@ -38,17 +38,24 @@ sealed class HostService : IDisposable
     {
         _settings = settings;
         _ui = ui;
+        if (string.IsNullOrEmpty(settings.HostPassword))
+        {
+            settings.HostPassword = NewPassword();
+            settings.Save();
+        }
+        Password = settings.HostPassword;
     }
 
     public static string NewPassword() =>
-        string.Create(6, 0, (span, _) =>
+        string.Create(8, 0, (span, _) =>
         {
             for (int i = 0; i < span.Length; i++) span[i] = PasswordChars[RandomNumberGenerator.GetInt32(PasswordChars.Length)];
         });
 
     public void RegeneratePassword()
     {
-        Password = NewPassword();
+        Password = _settings.HostPassword = NewPassword();
+        _settings.Save();
         _failedAttempts = 0;
         RaiseChanged();
     }
@@ -68,7 +75,7 @@ sealed class HostService : IDisposable
         }
         catch (Exception ex)
         {
-            SetStatus($"אין חיבור לשרת {_settings.ServerUrl}. מנסה שוב...\n(בשרת החינמי, החיבור הראשון יכול לקחת עד דקה.)");
+            SetStatus("מתחבר לשרת... (בפעם הראשונה זה יכול לקחת עד דקה)");
             ScheduleReconnect(relay);
         }
     }
@@ -117,9 +124,8 @@ sealed class HostService : IDisposable
             await _relay.SendJsonAsync(new { type = "reject", reason = "locked" });
             return;
         }
-        bool sessionPassword = CryptographicOperations.FixedTimeEquals(Encoding.UTF8.GetBytes(password), Encoding.UTF8.GetBytes(Password));
-        bool unattended = !sessionPassword && _settings.CheckUnattendedPassword(password);
-        if (!sessionPassword && !unattended)
+        bool ok = CryptographicOperations.FixedTimeEquals(Encoding.UTF8.GetBytes(password), Encoding.UTF8.GetBytes(Password));
+        if (!ok)
         {
             if (++_failedAttempts >= MaxFailedAttempts)
             {
@@ -132,20 +138,8 @@ sealed class HostService : IDisposable
         }
         _failedAttempts = 0;
 
-        if (!unattended)
-        {
-            // Session password: the person at this computer still has to agree.
-            using var consent = new ConsentForm(name);
-            var answer = consent.ShowDialog();
-            if (answer != DialogResult.Yes || _relay == null || !_relay.IsOpen)
-            {
-                if (_relay != null) await _relay.SendJsonAsync(new { type = "reject", reason = "declined" });
-                return;
-            }
-        }
-        // Unattended access was turned on by this computer's owner; the session bar below
-        // still shows that someone is connected, with a button to cut them off.
-
+        // Correct ID and password connect straight away. The session bar (StartSession) always
+        // shows on this computer that someone is connected, with a button to cut them off.
         if (_relay == null) return;
         await _relay.SendJsonAsync(new { type = "accept" });
         StartSession(name);
@@ -162,6 +156,8 @@ sealed class HostService : IDisposable
         _captureCts = new CancellationTokenSource();
         var token = _captureCts.Token;
         var relay = _relay!;
+        _inputError = msg => _ = relay.SendJsonAsync(new { t = "status", msg });
+        InputInjector.Error += _inputError;
         _ = Task.Run(() => CaptureLoop(relay, token));
     }
 
@@ -170,6 +166,7 @@ sealed class HostService : IDisposable
     // building up a queue that makes the remote screen lag seconds behind.
     const int MaxFramesInFlight = 2;
     int _framesInFlight;
+    Action<string>? _inputError;
 
     async Task CaptureLoop(RelayConnection relay, CancellationToken ct)
     {
@@ -230,19 +227,19 @@ sealed class HostService : IDisposable
         if (Interlocked.Decrement(ref _framesInFlight) < 0) Volatile.Write(ref _framesInFlight, 0);
     }
 
-    /// <summary>Ends the current session (UI thread). A new password is issued afterwards.</summary>
+    /// <summary>Ends the current session (UI thread).</summary>
     public void EndSession(bool notifyRelay)
     {
         if (!_sessionActive) return;
         _sessionActive = false;
         _captureCts?.Cancel();
         _captureCts = null;
+        if (_inputError != null) { InputInjector.Error -= _inputError; _inputError = null; }
         InputInjector.ReleaseAll();
         if (notifyRelay && _relay != null) _ = _relay.SendJsonAsync(new { type = "end" });
         _indicator?.CloseForGood();
         _indicator = null;
-        Password = NewPassword();
-        SetStatus("הסשן הסתיים. הונפקה סיסמה חדשה.");
+        SetStatus("הסשן הסתיים. מוכן לקבל חיבור.");
     }
 
     void OnClosed(string reason)

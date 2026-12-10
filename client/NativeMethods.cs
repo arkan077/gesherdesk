@@ -67,6 +67,17 @@ static class NativeMethods
         public POINT ptScreenPos;
     }
 
+    public const int SRCCOPY = 0x00CC0020, CAPTUREBLT = 0x40000000;
+
+    [DllImport("user32.dll")]
+    public static extern IntPtr GetDC(IntPtr hWnd);
+
+    [DllImport("user32.dll")]
+    public static extern int ReleaseDC(IntPtr hWnd, IntPtr hDC);
+
+    [DllImport("gdi32.dll", SetLastError = true)]
+    public static extern bool BitBlt(IntPtr hdcDest, int x, int y, int cx, int cy, IntPtr hdcSrc, int x1, int y1, int rop);
+
     public const int CURSOR_SHOWING = 0x1, DI_NORMAL = 0x3;
 
     [DllImport("user32.dll")]
