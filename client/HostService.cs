@@ -200,7 +200,11 @@ sealed class HostService : IDisposable
                     if (lastErrorReport == 0 || Environment.TickCount64 - lastErrorReport > 5000)
                     {
                         lastErrorReport = Environment.TickCount64;
-                        await relay.SendJsonAsync(new { t = "status", msg = $"לכידת המסך נכשלה: {ex.GetType().Name}: {ex.Message}" });
+                        var msg = ex is System.ComponentModel.Win32Exception
+                            ? "אין מסך זמין במחשב המרוחק: הוא נעול, או שחיבור RDP אליו נותק או פעיל. " +
+                              "אם נכנסת אליו ב-RDP, לחץ שם על \"סגור את ה-RDP והשאר את המחשב זמין\"."
+                            : $"לכידת המסך נכשלה: {ex.GetType().Name}: {ex.Message}";
+                        await relay.SendJsonAsync(new { t = "status", msg });
                     }
                     await Task.Delay(500, ct);
                     continue;

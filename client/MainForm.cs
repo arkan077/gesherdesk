@@ -102,6 +102,25 @@ sealed class MainForm : Form
         _hostStatus.Size = new Size(320, 56);
 
         card.Controls.AddRange(new Control[] { _myId, _myPassword, refresh, _hostStatus });
+
+        // Running inside a Remote Desktop (RDP) session: once RDP disconnects, Windows has no
+        // screen for this session, so nothing can be captured or clicked. Offer to hand the
+        // session back to the computer's own screen instead of just disconnecting.
+        if (SystemInformation.TerminalServerSession)
+        {
+            _hostStatus.Size = new Size(320, 24);
+            var toConsole = new Button
+            {
+                Text = "סגור את ה-RDP והשאר את המחשב זמין",
+                Location = new Point(18, 262),
+                Size = new Size(320, 32),
+                FlatStyle = FlatStyle.Flat,
+                ForeColor = Color.White,
+                BackColor = Color.FromArgb(200, 110, 0),
+            };
+            toConsole.Click += (_, _) => ReturnSessionToConsole();
+            card.Controls.Add(toConsole);
+        }
         Controls.Add(card);
     }
 
@@ -138,6 +157,32 @@ sealed class MainForm : Form
 
         card.Controls.AddRange(new Control[] { _remoteId, _remotePassword, _connect, _controlStatus });
         Controls.Add(card);
+    }
+
+    void ReturnSessionToConsole()
+    {
+        var ask = MessageBox.Show(this,
+            "חיבור ה-RDP ייסגר, והמחשב יישאר מחובר ופתוח כדי ש-GesherDesk יוכל להציג אותו ולשלוט בו.\n" +
+            "Windows יבקש הרשאת מנהל. להמשיך?",
+            "GesherDesk", MessageBoxButtons.OKCancel, MessageBoxIcon.Information);
+        if (ask != DialogResult.OK) return;
+        try
+        {
+            int session = System.Diagnostics.Process.GetCurrentProcess().SessionId;
+            var tscon = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.System), "tscon.exe");
+            System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo
+            {
+                FileName = tscon,
+                Arguments = $"{session} /dest:console",
+                UseShellExecute = true,
+                Verb = "runas",
+                WindowStyle = System.Diagnostics.ProcessWindowStyle.Hidden,
+            });
+        }
+        catch (System.ComponentModel.Win32Exception)
+        {
+            // The person declined the administrator prompt.
+        }
     }
 
     void RefreshHost()
