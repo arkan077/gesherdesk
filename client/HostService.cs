@@ -68,7 +68,7 @@ sealed class HostService : IDisposable
         }
         catch (Exception ex)
         {
-            SetStatus($"אין חיבור לשרת {_settings.ServerUrl}.\nאם אין לך שרת, לחץ \"הפעל שרת במחשב הזה\" למטה.");
+            SetStatus($"אין חיבור לשרת {_settings.ServerUrl}. מנסה שוב...\n(בשרת החינמי, החיבור הראשון יכול לקחת עד דקה.)");
             ScheduleReconnect(relay);
         }
     }

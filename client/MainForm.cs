@@ -182,6 +182,8 @@ sealed class MainForm : Form
                 _localRelay.Dispose();
                 _localRelay = null;
                 _settings.RunLocalRelay = false;
+                _settings.ServerUrl = Settings.PublicServer;
+                _serverUrl.Text = _settings.ServerUrl;
                 _settings.Save();
                 UpdateRelayUi();
             }
@@ -231,7 +233,7 @@ sealed class MainForm : Form
         else
         {
             _relayToggle.Text = "הפעל שרת במחשב הזה";
-            _relayInfo.Text = "אין לך שרת? הפעל אותו כאן במחשב אחד, והמחשבים האחרים ברשת יתחברו אליו.";
+            _relayInfo.Text = "ברירת המחדל היא השרת הציבורי, שעובד דרך האינטרנט. אפשר גם להפעיל שרת כאן לרשת המקומית בלבד.";
         }
     }
 

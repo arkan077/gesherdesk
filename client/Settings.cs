@@ -5,7 +5,9 @@ namespace GesherDesk;
 /// <summary>Settings stored in %AppData%\GesherDesk\settings.json.</summary>
 public sealed class Settings
 {
-    public string ServerUrl { get; set; } = "ws://localhost:8080";
+    public const string PublicServer = "wss://gesherdesk-relay.onrender.com";
+
+    public string ServerUrl { get; set; } = PublicServer;
     public string? HostId { get; set; }
     public string? HostToken { get; set; }
     public bool RunLocalRelay { get; set; }
@@ -18,7 +20,12 @@ public sealed class Settings
         try
         {
             if (File.Exists(FilePath))
-                return JsonSerializer.Deserialize<Settings>(File.ReadAllText(FilePath)) ?? new Settings();
+            {
+                var s = JsonSerializer.Deserialize<Settings>(File.ReadAllText(FilePath)) ?? new Settings();
+                // Versions before 0.1.5 defaulted to a local server: move them to the public one.
+                if (s.ServerUrl == "ws://localhost:8080" && !s.RunLocalRelay) s.ServerUrl = PublicServer;
+                return s;
+            }
         }
         catch { /* corrupt file: start fresh */ }
         return new Settings();
