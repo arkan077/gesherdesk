@@ -20,6 +20,9 @@ sealed class MainForm : Form
     readonly Button _connect = new();
     readonly Label _controlStatus = new();
     readonly TextBox _serverUrl = new();
+    readonly Button _relayToggle = new();
+    readonly Label _relayInfo = new();
+    EmbeddedRelay? _localRelay;
 
     public MainForm()
     {
@@ -31,7 +34,7 @@ sealed class MainForm : Form
         FormBorderStyle = FormBorderStyle.FixedSingle;
         MaximizeBox = false;
         StartPosition = FormStartPosition.CenterScreen;
-        ClientSize = new Size(780, 470);
+        ClientSize = new Size(780, 520);
         BackColor = Color.FromArgb(244, 246, 248);
 
         BuildHeader();
@@ -41,8 +44,13 @@ sealed class MainForm : Form
 
         _host = new HostService(_settings, this);
         _host.Changed += RefreshHost;
-        Load += async (_, _) => { RefreshHost(); await _host.StartAsync(); };
-        FormClosing += (_, _) => _host.Dispose();
+        Load += async (_, _) =>
+        {
+            RefreshHost();
+            if (_settings.RunLocalRelay) StartLocalRelay(showErrors: false);
+            await _host.StartAsync();
+        };
+        FormClosing += (_, _) => { _host.Dispose(); _localRelay?.Dispose(); };
     }
 
     void BuildHeader()
@@ -159,6 +167,72 @@ sealed class MainForm : Form
             await _host.StartAsync();
         };
         Controls.Add(save);
+
+        _relayToggle.Location = new Point(20, 452);
+        _relayToggle.Size = new Size(210, 34);
+        _relayToggle.FlatStyle = FlatStyle.Flat;
+        _relayToggle.Click += async (_, _) =>
+        {
+            if (_localRelay == null)
+            {
+                if (!StartLocalRelay(showErrors: true)) return;
+            }
+            else
+            {
+                _localRelay.Dispose();
+                _localRelay = null;
+                _settings.RunLocalRelay = false;
+                _settings.Save();
+                UpdateRelayUi();
+            }
+            await _host.StartAsync();
+        };
+        _relayInfo.Location = new Point(240, 450);
+        _relayInfo.Size = new Size(520, 44);
+        _relayInfo.ForeColor = Muted;
+        Controls.Add(_relayToggle);
+        Controls.Add(_relayInfo);
+        UpdateRelayUi();
+    }
+
+    /// <summary>Runs the built-in server on this computer and points this app at it.</summary>
+    bool StartLocalRelay(bool showErrors)
+    {
+        try
+        {
+            var relay = new EmbeddedRelay();
+            relay.Start();
+            _localRelay = relay;
+        }
+        catch (Exception ex)
+        {
+            if (showErrors)
+                MessageBox.Show(this, "לא ניתן להפעיל את השרת (אולי פורט 8080 תפוס):\n" + ex.Message, "GesherDesk");
+            _settings.RunLocalRelay = false;
+            _settings.Save();
+            UpdateRelayUi();
+            return false;
+        }
+        _settings.RunLocalRelay = true;
+        _settings.ServerUrl = $"ws://127.0.0.1:{EmbeddedRelay.DefaultPort}";
+        _settings.Save();
+        _serverUrl.Text = _settings.ServerUrl;
+        UpdateRelayUi();
+        return true;
+    }
+
+    void UpdateRelayUi()
+    {
+        if (_localRelay != null)
+        {
+            _relayToggle.Text = "עצור את השרת במחשב הזה";
+            _relayInfo.Text = $"השרת פועל. במחשב השני הזן בכתובת שרת:  {_localRelay.LanUrl}\n(עובד באותה רשת. אם Windows שואל על חומת אש, אשר גישה.)";
+        }
+        else
+        {
+            _relayToggle.Text = "הפעל שרת במחשב הזה";
+            _relayInfo.Text = "אין לך שרת? הפעל אותו כאן במחשב אחד, והמחשבים האחרים ברשת יתחברו אליו.";
+        }
     }
 
     void RefreshHost()
