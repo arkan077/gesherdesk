@@ -9,6 +9,16 @@ sealed class SessionIndicatorForm : Form
 {
     bool _allowClose;
     public event Action? DisconnectClicked;
+    public event Action? SendFileClicked;
+    string? _message;
+    DateTime _messageAt;
+
+    /// <summary>Shows a short note (file transfers) on the bar's second line for a while.</summary>
+    public void ShowMessage(string text)
+    {
+        _message = text;
+        _messageAt = DateTime.UtcNow;
+    }
 
     public SessionIndicatorForm(string controllerName)
     {
@@ -21,7 +31,7 @@ sealed class SessionIndicatorForm : Form
         RightToLeft = RightToLeft.Yes;
         RightToLeftLayout = true;
         AutoScaleMode = AutoScaleMode.Dpi;
-        Size = new Size(560, 60);
+        Size = new Size(640, 60);
         StartPosition = FormStartPosition.Manual;
         var area = Screen.PrimaryScreen!.WorkingArea;
         Location = new Point(area.Left + (area.Width - Width) / 2, area.Top);
@@ -47,6 +57,17 @@ sealed class SessionIndicatorForm : Form
             Font = new Font("Segoe UI", 10f, FontStyle.Bold),
         };
         disconnect.Click += (_, _) => DisconnectClicked?.Invoke();
+        var sendFile = new Button
+        {
+            Text = "שלח קובץ",
+            Dock = DockStyle.Left,
+            Width = 100,
+            FlatStyle = FlatStyle.Flat,
+            ForeColor = Color.White,
+            BackColor = Color.FromArgb(160, 20, 35),
+            Font = new Font("Segoe UI", 9.5f),
+        };
+        sendFile.Click += (_, _) => SendFileClicked?.Invoke();
 
         var stats = new Label
         {
@@ -60,6 +81,7 @@ sealed class SessionIndicatorForm : Form
 
         Controls.Add(label);
         Controls.Add(stats);
+        Controls.Add(sendFile);
         Controls.Add(disconnect);
 
         // Blink gently so the session is hard to miss.
@@ -69,7 +91,7 @@ sealed class SessionIndicatorForm : Form
         {
             dim = !dim;
             label.ForeColor = dim ? Color.FromArgb(255, 210, 210) : Color.White;
-            stats.Text = $"התקבלו: {InputInjector.Moves} תנועות · {InputInjector.Clicks} לחיצות · {InputInjector.KeyPresses} מקשים · נחסמו: {InputInjector.Refused}";
+            stats.Text = _message != null && (DateTime.UtcNow - _messageAt).TotalSeconds < 8 ? _message : $"התקבלו: {InputInjector.Moves} תנועות · {InputInjector.Clicks} לחיצות · {InputInjector.KeyPresses} מקשים · נחסמו: {InputInjector.Refused}";
         };
         blink.Start();
         FormClosed += (_, _) => blink.Dispose();

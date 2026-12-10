@@ -28,7 +28,27 @@ sealed class ViewerForm : Form
         var win = new Button { Text = "מקש Windows", Width = 120, Height = 28, FlatStyle = FlatStyle.Flat, ForeColor = Color.White };
         win.Click += (_, _) => { Send(new { t = "kd", k = 0x5B }); Send(new { t = "ku", k = 0x5B }); _screen.Focus(); };
         _status = new Label { ForeColor = Color.Gainsboro, AutoSize = true, Padding = new Padding(10, 6, 0, 0), Text = "ממתין לתמונה..." };
-        bar.Controls.AddRange(new Control[] { disconnect, win, _status });
+        var sendFile = new Button { Text = "שלח קובץ", Width = 100, Height = 28, FlatStyle = FlatStyle.Flat, ForeColor = Color.White };
+        sendFile.Click += (_, _) => PickAndSendFiles();
+        var openFolder = new Button { Text = "קבצים שהתקבלו", Width = 130, Height = 28, FlatStyle = FlatStyle.Flat, ForeColor = Color.White };
+        openFolder.Click += (_, _) =>
+        {
+            Directory.CreateDirectory(FileTransfer.ReceivedFolder);
+            System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(FileTransfer.ReceivedFolder) { UseShellExecute = true });
+        };
+        bar.Controls.AddRange(new Control[] { disconnect, win, sendFile, openFolder, _status });
+
+        // Drop files on the remote screen to send them.
+        AllowDrop = _screen.AllowDrop = true;
+        _screen.DragEnter += (_, e) => e.Effect = e.Data?.GetDataPresent(DataFormats.FileDrop) == true ? DragDropEffects.Copy : DragDropEffects.None;
+        _screen.DragDrop += (_, e) =>
+        {
+            if (e.Data?.GetData(DataFormats.FileDrop) is string[] paths) SendFiles(paths.Where(File.Exists).ToArray());
+        };
+
+        _receiver.Progress += (name, pct) => OnUi(() => Note($"מקבל {name}: {pct}%"));
+        _receiver.Completed += (name, _) => OnUi(() => Note($"התקבל: {name} (לחץ \"קבצים שהתקבלו\")"));
+        _receiver.Failed += (name, why) => OnUi(() => Note($"קבלת {name} נכשלה: {why}"));
 
         Controls.Add(_screen);
         Controls.Add(bar);
@@ -45,6 +65,47 @@ sealed class ViewerForm : Form
     }
 
     void Send(object message) => _outgoing.Writer.TryWrite(message);
+
+    readonly FileReceiver _receiver = new();
+    bool _sending;
+
+    void Note(string text)
+    {
+        _remoteStatus = text;
+        _remoteStatusAt = DateTime.UtcNow;
+        _status.Text = text;
+    }
+
+    void PickAndSendFiles()
+    {
+        using var dlg = new OpenFileDialog { Multiselect = true, Title = "בחר קבצים לשליחה למחשב המרוחק" };
+        if (dlg.ShowDialog(this) == DialogResult.OK) SendFiles(dlg.FileNames);
+        _screen.Focus();
+    }
+
+    async void SendFiles(string[] paths)
+    {
+        if (paths.Length == 0) return;
+        if (_sending) { Note("כבר נשלחים קבצים, המתן לסיום."); return; }
+        _sending = true;
+        try
+        {
+            foreach (var path in paths)
+            {
+                var name = Path.GetFileName(path);
+                try
+                {
+                    await Task.Run(() => FileTransfer.SendAsync(_relay, path, pct => OnUi(() => Note($"שולח {name}: {pct}%"))));
+                    Note($"נשלח: {name} (נשמר בשולחן העבודה של המחשב המרוחק, בתיקייה \"קבצים שהתקבלו\")");
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                {
+                    Note($"שליחת {name} נכשלה: {ex.Message}");
+                }
+            }
+        }
+        finally { _sending = false; }
+    }
 
     async Task SendLoop()
     {
@@ -90,6 +151,7 @@ sealed class ViewerForm : Form
 
     void OnText(JsonElement m)
     {
+        if (_receiver.Handle(m)) return;
         if (m.Str("t") == "status")
         {
             var text = m.Str("msg");
@@ -116,6 +178,7 @@ sealed class ViewerForm : Form
     protected override void OnFormClosed(FormClosedEventArgs e)
     {
         _statsTimer.Dispose();
+        _receiver.Dispose();
         _screen.ReleaseKeys();
         _outgoing.Writer.TryComplete();
         if (!_ended && _relay.IsOpen)

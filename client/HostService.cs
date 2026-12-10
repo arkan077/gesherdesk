@@ -86,6 +86,7 @@ sealed class HostService : IDisposable
         if (type == null)
         {
             if (m.Str("t") == "ack") { OnFrameAck(); return; }
+            if (_sessionActive && _receiver != null && _receiver.Handle(m)) return;
             // Input from the controller: only honoured while a consented session is active.
             if (_sessionActive) InputInjector.Handle(m);
             return;
@@ -151,7 +152,14 @@ sealed class HostService : IDisposable
         InputInjector.ResetStats();
         _indicator = new SessionIndicatorForm(name);
         _indicator.DisconnectClicked += () => EndSession(notifyRelay: true);
+        _indicator.SendFileClicked += SendFilesFromHere;
         _indicator.Show();
+
+        // Files the controller sends land on this computer's desktop; the bar says so.
+        _receiver = new FileReceiver();
+        _receiver.Progress += (name, pct) => OnUi(() => _indicator?.ShowMessage($"מקבל {name}: {pct}%"));
+        _receiver.Completed += (name, _) => OnUi(() => _indicator?.ShowMessage($"התקבל: {name} (בתיקייה \"קבצים שהתקבלו\" בשולחן העבודה)"));
+        _receiver.Failed += (name, why) => OnUi(() => _indicator?.ShowMessage($"קבלת {name} נכשלה: {why}"));
         SetStatus($"בשליטה מרחוק על ידי {name}");
 
         _captureCts = new CancellationTokenSource();
@@ -168,6 +176,30 @@ sealed class HostService : IDisposable
     const int MaxFramesInFlight = 2;
     int _framesInFlight;
     Action<string>? _inputError;
+    FileReceiver? _receiver;
+
+    /// <summary>The person at this computer sends files to the controller (UI thread).</summary>
+    async void SendFilesFromHere()
+    {
+        var relay = _relay;
+        if (!_sessionActive || relay == null) return;
+        using var dlg = new OpenFileDialog { Multiselect = true, Title = "בחר קבצים לשליחה" };
+        if (dlg.ShowDialog() != DialogResult.OK) return;
+        foreach (var path in dlg.FileNames)
+        {
+            var name = Path.GetFileName(path);
+            try
+            {
+                await Task.Run(() => FileTransfer.SendAsync(relay, path,
+                    pct => OnUi(() => _indicator?.ShowMessage($"שולח {name}: {pct}%"))));
+                _indicator?.ShowMessage($"נשלח: {name}");
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                _indicator?.ShowMessage($"שליחת {name} נכשלה: {ex.Message}");
+            }
+        }
+    }
 
     async Task CaptureLoop(RelayConnection relay, CancellationToken ct)
     {
@@ -241,6 +273,8 @@ sealed class HostService : IDisposable
         _captureCts = null;
         if (_inputError != null) { InputInjector.Error -= _inputError; _inputError = null; }
         InputInjector.ReleaseAll();
+        _receiver?.Dispose();
+        _receiver = null;
         if (notifyRelay && _relay != null) _ = _relay.SendJsonAsync(new { type = "end" });
         _indicator?.CloseForGood();
         _indicator = null;
