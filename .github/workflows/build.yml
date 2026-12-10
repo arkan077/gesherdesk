@@ -17,7 +17,7 @@ jobs:
         run: |
           $v = "0.1.${{ github.run_number }}"
           dotnet publish client/GesherDesk.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:EnableCompressionInSingleFile=true -p:Version=$v -o publish
-          Rename-Item publish/GesherDesk.exe "GesherDesk-$v.exe"
+          Copy-Item publish/GesherDesk.exe "publish/GesherDesk-$v.exe"
       - uses: actions/upload-artifact@v4
         with:
           name: GesherDesk
@@ -28,4 +28,8 @@ jobs:
         with:
           tag_name: v0.1.${{ github.run_number }}
           name: GesherDesk v0.1.${{ github.run_number }}
-          files: publish/GesherDesk-*.exe
+          # GesherDesk-<version>.exe, plus GesherDesk.exe for the fixed "latest" link:
+          # https://github.com/<owner>/<repo>/releases/latest/download/GesherDesk.exe
+          files: |
+            publish/GesherDesk-*.exe
+            publish/GesherDesk.exe
