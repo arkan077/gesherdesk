@@ -139,8 +139,21 @@ sealed class HostService : IDisposable
         }
         _failedAttempts = 0;
 
-        // Correct ID and password connect straight away. The session bar (StartSession) always
-        // shows on this computer that someone is connected, with a button to cut them off.
+        // A correct ID and password still require a local approval click before any screen or input is shared.
+        var answer = MessageBox.Show(
+            _ui,
+            $"נציג התמיכה {name} מבקש לצפות במסך ולשלוט בעכבר ובמקלדת. לאשר את החיבור?",
+            AppInfo.Brand,
+            MessageBoxButtons.YesNo,
+            MessageBoxIcon.Warning,
+            MessageBoxDefaultButton.Button2);
+        if (answer != DialogResult.Yes)
+        {
+            SetStatus("בקשת חיבור נדחתה.");
+            if (_relay != null) await _relay.SendJsonAsync(new { type = "reject", reason = "declined" });
+            return;
+        }
+
         if (_relay == null) return;
         await _relay.SendJsonAsync(new { type = "accept" });
         StartSession(name);
