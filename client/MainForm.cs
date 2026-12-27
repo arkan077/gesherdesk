@@ -91,7 +91,7 @@ sealed class MainForm : Form
 
     void BuildHostCard()
     {
-        var card = Card(20, "אפשר שליטה מרחוק", "מי שיש לו את המזהה והסיסמה יכול להתחבר. בזמן חיבור יופיע פס אדום עם כפתור ניתוק.");
+        var card = Card(20, "אפשר שליטה מרחוק", "לאחר בקשת חיבור תוכל לאשר או לדחות אותה. בזמן חיבור יופיע פס אדום עם כפתור ניתוק.");
 
         card.Controls.Add(new Label { Text = "המזהה שלך", ForeColor = Muted, AutoSize = true, Location = new Point(18, 96) });
         _myId.Font = new Font("Consolas", 22f, FontStyle.Bold);
