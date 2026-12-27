@@ -6,6 +6,7 @@
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
     <EnableWindowsTargeting>true</EnableWindowsTargeting>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
     <AssemblyName>GesherDesk</AssemblyName>
     <RootNamespace>GesherDesk</RootNamespace>
     <Version>0.1.0</Version>

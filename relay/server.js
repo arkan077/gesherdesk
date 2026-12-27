@@ -19,6 +19,7 @@ import http from 'node:http';
 
 const PORT = Number(process.env.PORT || 8080);
 const DATA_FILE = process.env.DATA_FILE || './ids.json';
+const SUPPORT_PAGE = fs.readFileSync(new URL('./support.html', import.meta.url), 'utf8');
 const MAX_BUFFERED = 1024 * 1024;        // drop frames when the controller is slow
 const CONNECT_LIMIT_PER_MIN = 10;            // connect attempts per IP per minute
 
@@ -72,7 +73,16 @@ function cleanup(ws) {
 
 export function startServer(port = PORT) {
   // Plain HTTP answers health checks (hosting platforms probe "/"); WebSockets upgrade on the same port.
-  const server = http.createServer((req, res) => { res.writeHead(200, { 'content-type': 'text/plain' }); res.end('GesherDesk relay OK\n'); });
+  const server = http.createServer((req, res) => {
+    const pathname = new URL(req.url || '/', 'http://localhost').pathname;
+    if (req.method === 'GET' && (pathname === '/support' || pathname === '/support/')) {
+      res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' });
+      res.end(SUPPORT_PAGE);
+      return;
+    }
+    res.writeHead(200, { 'content-type': 'text/plain' });
+    res.end('GesherDesk relay OK\\n');
+  });
   const wss = new WebSocketServer({ server, maxPayload: 16 * 1024 * 1024 });
   server.listen(port);
   wss.on('close', () => server.close());
